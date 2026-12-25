@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hinglish Fridge Repair Agent</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Hinglish fridge-repair agent</h1>
+      <p class="sub">You play the repair shop. The agent speaks for Sankalp about his Toshiba fridge, and asks him before any charge, booking or personal detail.</p>
+    </div>
+    <div id="engine" class="pill">checking…</div>
+  </header>
+
+  <main>
+    <section class="panel chat">
+      <div class="row">
+        <input id="shopName" placeholder="Shop name (optional)" />
+        <button id="start">Start conversation</button>
+        <label class="check"><input type="checkbox" id="speak" checked /> Speak replies</label>
+        <label class="check" title="Force the rule-based brain even if a Sarvam key is set"><input type="checkbox" id="offline" /> Offline brain</label>
+      </div>
+
+      <div id="transcript" class="transcript"><p class="muted">Press “Start conversation”. The agent opens the call.</p></div>
+
+      <div class="row composer">
+        <button id="mic" class="mic" disabled title="Hold or click to record the shop's voice">🎙 Record shop</button>
+        <input id="text" placeholder="Or type what the shop says (Hinglish, Hindi or English)" disabled />
+        <button id="send" disabled>Send</button>
+      </div>
+      <p id="status" class="muted small"></p>
+
+      <details>
+        <summary>Scripted shop conversations (no microphone, no calls)</summary>
+        <div id="scenarios" class="row wrap"></div>
+      </details>
+    </section>
+
+    <aside>
+      <section class="panel needs">
+        <h2>Needs Sankalp</h2>
+        <div id="needs"><p class="muted">Nothing yet.</p></div>
+      </section>
+      <section class="panel">
+        <h2>Outcome summary</h2>
+        <pre id="summary" class="summary">No conversation yet.</pre>
+        <a id="download" class="small" href="#" hidden>Download transcript</a>
+      </section>
+      <section class="panel">
+        <h2>Repair leads <span class="small muted">(listed only, never called)</span></h2>
+        <ul id="leads" class="leads"></ul>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="small muted">Runs locally. No phone calls, emails or messages are placed by this app. Sarvam: Saaras v4 (speech to text), Sarvam 105B (chat), Bulbul v4 Flash (text to speech).</footer>
+  <script src="/app.js"></script>
+</body>
+</html>
