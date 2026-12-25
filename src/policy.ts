@@ -14,6 +14,7 @@ export type EscalationKind =
 export type ShopSignal =
   | { type: "escalation"; kind: EscalationKind; label: string }
   | { type: "can_help"; value: "yes" | "no" | "maybe" }
+  | { type: "has_parts"; value: "yes" | "no" }
   | { type: "charge_quoted"; amount: string }
   | { type: "availability"; text: string }
   | { type: "asks_known_fact"; fact: KnownFact }
@@ -64,7 +65,11 @@ const KNOWN: Array<[KnownFact, RegExp]> = [
 
 // ---------- shop statements ----------
 
-const CANNOT = /(nahi (kar|karte|karenge|kar sakte|kar paayenge|kar payenge|hoga|ho payega|ho paayega|milega|milta|hai hamare paas|rakhte)|नहीं (करते|करेंगे|कर सकते|कर पाएंगे|होगा|मिलेगा|रखते)|not (possible|available)|don'?t (have|do|service|repair)|do not (have|do|service|repair)|can'?t|cannot|unable|band kar di|discontinued|itne purane .{0,30}nahi|पुराने .{0,30}नहीं|parts? nahi|पार्ट्स नहीं|spare nahi)/i;
+// A refusal to service or fix. "parts nahi" is handled separately as a parts answer, not as a refusal to fix.
+const CANNOT = /(nahi (kar|karte|karenge|kar sakte|kar paayenge|kar payenge|hoga|ho payega|ho paayega)|नहीं (करते|करेंगे|कर सकते|कर पाएंगे|होगा)|not possible|don'?t (do|service|repair)|do not (do|service|repair)|can'?t|cannot|unable|band kar di|discontinued|itne purane .{0,30}nahi|पुराने .{0,30}नहीं)/i;
+
+const PARTS_NO = /((parts?|spares?|पार्ट्स?|स्पेयर|पुर्जे)\b.{0,40}?(nahi|nahin|नहीं|not available|unavailable|khatam|out of stock)|(nahi|nahin|नहीं|no)\b.{0,25}(parts?|spares?|पार्ट|स्पेयर|पुर्जे)|don'?t have.{0,20}(parts?|spares?)|do not have.{0,20}(parts?|spares?))/i;
+const PARTS_YES = /((parts?|spares?|पार्ट्स?|स्पेयर|पुर्जे)\b.{0,40}?(hain|hai\b|available|mil (jayenge|jaayenge|jayega|jaayega|jayegi)|rakhte|rakhe hain|hamare paas|stock mein)|(haan|yes|ji haan|हां|हाँ).{0,25}(parts?|spares?|पार्ट|स्पेयर))/i;
 
 const CAN = /(haan|हां|हाँ|जी हां|ji haan|yes|kar (sakte|dete|denge|lenge) hain|kar sakte|कर सकते|कर देंगे|कर देते|ho jayega|हो जाएगा|ho jayegi|ho jaega|dekh (lenge|lete)|देख लेंगे|service (karte|karenge)|सर्विस (करते|करेंगे)|repair (karte|karenge)|bilkul|बिल्कुल|zaroor|जरूर|ज़रूर|karwa denge)/i;
 
@@ -82,6 +87,12 @@ export type ShopAnalysis = {
   normalized: string;
   escalations: Array<{ kind: EscalationKind; label: string }>;
   canHelp: "yes" | "no" | "maybe" | null;
+  /** Whether the shop said it has the parts. null = not said. */
+  hasParts: "yes" | "no" | null;
+  /** The shop said a bare "nahi" / "no", which only means something once the agent has asked about parts. */
+  bareNo: boolean;
+  /** The shop said a bare "haan" / "yes". */
+  bareYes: boolean;
   chargeQuoted: string | null;
   availability: string | null;
   knownFactsAsked: KnownFact[];
@@ -103,10 +114,22 @@ export function analyzeShop(text: string): ShopAnalysis {
   if (has(t, BOOKING)) add("booking", "Shop wants to book, schedule or send someone for a visit.");
   if (has(t, DECISION) && escalations.length === 0) add("decision", "Shop asked for a decision the agent can't make.");
 
+  let hasParts: ShopAnalysis["hasParts"] = null;
+  if (has(t, PARTS_NO)) hasParts = "no";
+  else if (has(t, PARTS_YES)) hasParts = "yes";
+
   let canHelp: ShopAnalysis["canHelp"] = null;
   if (has(t, CANNOT)) canHelp = "no";
   else if (has(t, MAYBE)) canHelp = "maybe";
   else if (has(t, CAN)) canHelp = "yes";
+  // "parts nahi hain, lekin hum theek kar sakte hain": the parts "nahi" must not turn a yes into a no.
+  if (hasParts === "no" && canHelp === "no" && !has(t.replace(PARTS_NO, " "), CANNOT) && has(t.replace(PARTS_NO, " "), CAN)) canHelp = "yes";
+  // A sentence only about parts ("parts hamare paas hain") is a parts answer, not a separate can-fix answer.
+  const withoutParts = t.replace(PARTS_NO, " ").replace(PARTS_YES, " ");
+  if (hasParts && canHelp && !has(withoutParts, CANNOT) && !has(withoutParts, MAYBE) && !has(withoutParts, CAN)) canHelp = null;
+
+  const bareNo = /^(nahi|nahin|no|नहीं)( ji| sir| madam)?$/.test(t);
+  const bareYes = /^(haan|han|yes|ji|ji haan|हां|हाँ|जी|जी हां|जी हाँ|bilkul|बिल्कुल)( ji| sir| madam)?$/.test(t);
 
   let chargeQuoted: string | null = null;
   if (has(t, MONEY)) {
@@ -122,9 +145,9 @@ export function analyzeShop(text: string): ShopAnalysis {
 
   const knownFactsAsked = KNOWN.filter(([, re]) => re.test(t)).map(([f]) => f);
   const asksRepeat = has(t, REPEAT);
-  const greetingOnly = has(t, GREETING) && t.split(" ").length <= 6 && escalations.length === 0 && !canHelp && knownFactsAsked.length === 0;
+  const greetingOnly = has(t, GREETING) && t.split(" ").length <= 6 && escalations.length === 0 && !canHelp && !hasParts && knownFactsAsked.length === 0;
 
-  return { normalized: t, escalations, canHelp, chargeQuoted, availability, knownFactsAsked, asksRepeat, greetingOnly };
+  return { normalized: t, escalations, canHelp, hasParts, bareNo, bareYes, chargeQuoted, availability, knownFactsAsked, asksRepeat, greetingOnly };
 }
 
 // ---------- output guard: runs on every reply before it is spoken ----------
@@ -136,9 +159,14 @@ const AGREEMENT = /(haan,? (theek|thik|kar (do|dijiye|dijiyega|lo)|bhej (do|diji
 const ADDRESS_LEAK = /(sector|सेक्टर|gali (no|number|\d)|गली (नंबर|\d)|flat (no|number|\d)|फ्लैट|house (no|number)|makan (no|number)|मकान नंबर|block [a-z]\b|ब्लॉक|pocket|पॉकेट|near .{3,40} (metro|market|mandir|temple)|landmark)/i;
 const DOB_LEAK = /(date of birth|\bdob\b|born (on|in)|janam)/i;
 
+// The call only asks whether the shop can fix the fridge or has the parts. Asking when they can visit,
+// or about a checking or visit charge, is off-goal.
+const OFF_GOAL = /(kab tak (dekh|aa|aaye|aayenge|bhej)|कब तक (देख|आ)|checking ya visit|visit ka (koi )?charge|checking (ka|charge)|charge lagega|चार्ज लगेगा|kab (aa sakte|aayenge|aaoge)|कब आ सकते)/i;
+
 export function guardReply(reply: string, opts: { allowedNumbers?: string[] } = {}): GuardResult {
   const t = normalize(reply);
   if (!reply.trim()) return { ok: false, reason: "empty reply" };
+  if (OFF_GOAL.test(t)) return { ok: false, reason: "reply asks about a visit time or a charge, which is not the goal of the call" };
   if (AGREEMENT.test(t)) return { ok: false, reason: "reply sounds like agreeing to a visit, booking, charge or payment" };
   if (ADDRESS_LEAK.test(t)) return { ok: false, reason: "reply may contain a street address" };
   if (DOB_LEAK.test(t)) return { ok: false, reason: "reply mentions date of birth" };

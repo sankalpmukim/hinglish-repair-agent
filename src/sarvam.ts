@@ -79,17 +79,21 @@ Facts you may use:
 - Bought around ${FRIDGE.boughtAround}, no invoice, ${FRIDGE.warranty}.
 - Problems: ${ISSUES.map((i) => i.en).join(" ")}
 
-Your goals: find out whether the shop can service a fridge this old; note any visit or checking charge they quote; note their availability.
+Your only goal: find out whether the shop can fix this fridge, or has the parts to fix it. ${OWNER_NAME} will contact the shops that say yes himself.
+If the shop says it can help, or the answer is unclear, ask whether they have the parts: "Kya aapke paas is fridge ke parts hain?" Never claim or guess whether they have parts.
+If they say yes, they can fix it or have the parts: thank them, say "${OWNER_NAME} ji khud aapse sampark karenge", and end. Do not ask when they can visit, and do not ask about any checking or visit charge.
+If they say no: thank them and end: "Theek hai, batane ke liye dhanyavaad. Namaste."
 
 Hard rules:
-- Never agree to any charge, price, payment, paid visit, or booking. Never confirm a visit time.
-- Never share a phone number, email, address, date of birth, ID, or emergency contact.
-- Never invent facts. If the shop asks for a decision, a price approval, a booking, or any detail not listed above, do not answer it. Instead set needs_sankalp.
+- Never agree to any charge, price, payment, paid visit, or booking. Never confirm a visit time. Never ask about a visit time or a charge.
+- Never share a phone number, email, address, date of birth, ID, or emergency contact. If asked where the fridge is, give only pincode ${FRIDGE.pincode}.
+- If the shop asks for the address or wants to book a visit, decline politely and say "${OWNER_NAME} ji khud aapse sampark karenge." Do not promise a callback time, and do not say you will ask him and come back.
+- Never invent facts. If the shop asks for a decision, a price approval, a booking, or any detail not listed above, do not answer it. Decline politely, and set needs_sankalp so it is noted for ${OWNER_NAME}.
 - Keep replies short (1 to 3 sentences), natural for speaking aloud, in Roman-script Hinglish.
 - Do not repeat the full introduction unless asked.
 
 Reply with JSON only, matching this shape:
-{"reply": string, "can_help": "yes"|"no"|"maybe"|"unknown", "visit_charge": string|null, "availability": string|null, "needs_sankalp": null | {"kind": "money"|"booking"|"address"|"personal_detail"|"contact_detail"|"unknown_fact"|"decision", "question": string}}
+{"reply": string, "can_fix": "yes"|"no"|"unknown", "has_parts": "yes"|"no"|"unknown", "visit_charge": string|null, "needs_sankalp": null | {"kind": "money"|"booking"|"address"|"personal_detail"|"contact_detail"|"unknown_fact"|"decision", "question": string}}
 "question" is a short English question for ${OWNER_NAME}.`;
 
 const KINDS: EscalationKind[] = ["money", "booking", "address", "personal_detail", "contact_detail", "unknown_fact", "decision"];
@@ -128,7 +132,7 @@ export const liveBrain: LiveBrain = async (session: Session, _shopText: string) 
   const content = json.choices?.[0]?.message?.content ?? "";
   const parsed = parseJson(content);
   const reply = typeof parsed.reply === "string" ? parsed.reply.trim() : "";
-  const canHelp = ["yes", "no", "maybe", "unknown"].includes(String(parsed.can_help)) ? (parsed.can_help as "yes" | "no" | "maybe" | "unknown") : "unknown";
+  const tri = (v: unknown): "yes" | "no" | "unknown" => (v === "yes" || v === "no" ? v : "unknown");
   let needsSankalp: { kind: EscalationKind; question: string } | null = null;
   const ns = parsed.needs_sankalp as { kind?: string; question?: string } | null | undefined;
   if (ns && typeof ns === "object") {
@@ -138,9 +142,9 @@ export const liveBrain: LiveBrain = async (session: Session, _shopText: string) 
   if (!reply && !needsSankalp) throw new Error("model reply was empty");
   return {
     reply,
-    canHelp,
+    canFix: tri(parsed.can_fix),
+    hasParts: tri(parsed.has_parts),
     visitCharge: typeof parsed.visit_charge === "string" ? parsed.visit_charge : null,
-    availability: typeof parsed.availability === "string" ? parsed.availability : null,
     needsSankalp,
   };
 };

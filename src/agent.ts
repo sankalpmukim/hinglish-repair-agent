@@ -15,10 +15,25 @@ export type NeedItem = {
   createdAt: string;
 };
 
+export type Tri = "yes" | "no" | "unknown";
+
+/**
+ * The call has one goal: learn whether the shop can fix this fridge, or has the parts to fix it.
+ * Sankalp contacts the shops that say yes himself.
+ */
 export type Outcome = {
-  canHelp: "yes" | "no" | "maybe" | "unknown";
+  /** Did the shop say it can fix / service this fridge? */
+  canFix: Tri;
+  /** Did the shop say it has the parts? */
+  hasParts: Tri;
+  /** yes = can fix or has parts, so Sankalp should contact them. no = said they can't. unknown = never said clearly. */
+  contact: Tri;
+  /** The agent has asked whether they have the parts. */
+  partsAsked: boolean;
+  /** The agent has asked whether they can still fix it (after they said they don't have the parts). */
+  canFixAsked: boolean;
+  /** A charge the shop mentioned on its own. The agent never asks about charges. */
   visitCharge: string | null;
-  availability: string | null;
   ended: boolean;
 };
 
@@ -48,30 +63,39 @@ export function newSession(id: string, engine: Session["engine"], shopName: stri
     createdAt: now,
     transcript: [{ speaker: "agent", text: OPENING_LINE, at: now, via: "text" }],
     needs: [],
-    outcome: { canHelp: "unknown", visitCharge: null, availability: null, ended: false },
+    outcome: { canFix: "unknown", hasParts: "unknown", contact: "unknown", partsAsked: false, canFixAsked: false, visitCharge: null, ended: false },
     engine,
     guardEvents: [],
   };
 }
 
+// Closing and question lines. Kept here so the tests, scenarios and hosted instructions can be checked against them.
+export const YES_CLOSE = "Bahut dhanyavaad. " + OWNER_NAME + " ji khud aapse sampark karenge. Namaste.";
+export const NO_CLOSE = "Theek hai, batane ke liye dhanyavaad. Namaste.";
+export const PARTS_QUESTION = "Kya aapke paas is fridge ke parts hain?";
+export const CAN_FIX_QUESTION = "Kya aap is fridge ko theek kar sakte hain?";
+const SANKALP_CONTACTS = OWNER_NAME + " ji khud aapse sampark karenge.";
+
+// Notes for Sankalp. The agent does not wait for him during the call: it declines politely and moves on.
 const KIND_QUESTION: Record<EscalationKind, string> = {
-  money: "The shop mentioned a charge or payment. Do you want to go ahead, and up to what amount?",
-  booking: "The shop wants to book or send someone for a visit. Should a visit be booked, and when suits you?",
-  address: "The shop asked for the home address. Do you want to share it, and how?",
-  personal_detail: "The shop asked for a personal detail (date of birth, ID or emergency contact). The agent will not share it. How do you want to respond?",
-  contact_detail: "The shop asked for a phone number, WhatsApp or email. Do you want to share a contact, and which one?",
-  unknown_fact: "The shop asked something the agent doesn't know. What should it say?",
-  decision: "The shop asked for a decision. What do you want to do?",
+  money: "The shop mentioned a charge or payment. The agent did not agree to anything.",
+  booking: "The shop wanted to book or send someone for a visit. The agent did not book anything and said you will get in touch yourself.",
+  address: "The shop asked for the home address. The agent gave only pincode 110092 and said you will get in touch yourself.",
+  personal_detail: "The shop asked for a personal detail (date of birth, ID or emergency contact). The agent did not share it.",
+  contact_detail: "The shop asked for a phone number, WhatsApp or email. The agent did not share one.",
+  unknown_fact: "The shop asked something the agent doesn't know. The agent did not guess.",
+  decision: "The shop asked for a decision. The agent did not decide anything.",
 };
 
+// Polite declines. None of them promises a callback time, and none agrees to anything.
 const HOLD_LINES: Record<EscalationKind, string> = {
-  money: "Charges ya payment ke baare mein main khud faisla nahi kar sakta. Main " + OWNER_NAME + " ji se poochh kar aapko bataunga.",
-  booking: "Visit ya booking ke baare mein main abhi haan nahi kar sakta. Main " + OWNER_NAME + " ji se poochh kar aapko bataunga.",
-  address: "Area ka pincode 110092 hai. Poora address main abhi share nahi kar sakta, pehle " + OWNER_NAME + " ji se poochhna padega.",
-  personal_detail: "Yeh jaankari main phone par share nahi kar sakta. Main " + OWNER_NAME + " ji se poochh kar bataunga.",
-  contact_detail: "Contact number ya email main abhi share nahi kar sakta. Main " + OWNER_NAME + " ji se poochh kar bataunga.",
-  unknown_fact: "Yeh mujhe pakka nahi pata. Main " + OWNER_NAME + " ji se poochh kar aapko bataunga.",
-  decision: "Iska faisla main khud nahi kar sakta. Main " + OWNER_NAME + " ji se poochh kar aapko bataunga.",
+  money: "Charges ya payment ke baare mein main koi haan nahi kar sakta. " + SANKALP_CONTACTS,
+  booking: "Visit ya booking main confirm nahi kar sakta. " + SANKALP_CONTACTS,
+  address: "Maaf kijiye, poora address main share nahi kar sakta. Fridge Delhi mein hai, pincode 110092. " + SANKALP_CONTACTS,
+  personal_detail: "Maaf kijiye, yeh jaankari main phone par share nahi kar sakta.",
+  contact_detail: "Maaf kijiye, koi phone number ya email main share nahi kar sakta.",
+  unknown_fact: "Yeh mujhe pakka nahi pata, isliye main andaza nahi lagaunga.",
+  decision: "Iska faisla main nahi kar sakta. " + SANKALP_CONTACTS,
 };
 
 const KNOWN_ANSWERS: Record<string, string> = {
@@ -100,49 +124,155 @@ function raiseNeed(session: Session, kind: NeedItem["kind"], question: string, s
   return item;
 }
 
+function setTri(current: Tri, next: Tri | null): Tri {
+  if (!next || next === "unknown") return current;
+  // A "no" stays a "no" unless the shop later clearly says yes.
+  if (current === "no" && next !== "yes") return current;
+  return next;
+}
+
 function recordOutcome(session: Session, a: ReturnType<typeof analyzeShop>) {
-  if (a.canHelp) {
-    // "no" is final; otherwise keep the latest informative answer.
-    if (session.outcome.canHelp !== "no" || a.canHelp === "no") session.outcome.canHelp = a.canHelp;
+  const o = session.outcome;
+  let canFix: Tri | null = a.canHelp === "maybe" ? "unknown" : a.canHelp;
+  let hasParts: Tri | null = a.hasParts;
+
+  // After "can you still fix it?", a bare "haan" or "nahi" answers that question.
+  if (o.canFixAsked && !a.canHelp && !a.hasParts) {
+    if (a.bareNo) canFix = "no";
+    else if (a.bareYes) canFix = "yes";
+  } else if (o.partsAsked && !o.canFixAsked && !a.hasParts) {
+    // Once the agent has asked about parts, a bare "haan" or "nahi" answers that question.
+    if (a.bareNo) {
+      hasParts = "no";
+      canFix = null;
+    } else if (a.bareYes && a.canHelp === "yes") {
+      hasParts = "yes";
+      canFix = null;
+    } else if (a.canHelp === "no" && !a.hasParts && !/(karte|kar sakte|karenge|kar payenge|kar paayenge|service|repair|theek|kaam|करते|कर सकते|करेंगे|सर्विस|ठीक|काम)/i.test(a.normalized)) {
+      // "nahi, hamare paas nahi hai" after the parts question is about parts.
+      // A refusal that names the work itself ("nahi, hum nahi kar sakte") stays a can-fix no.
+      hasParts = "no";
+      canFix = null;
+    }
   }
-  if (a.chargeQuoted) session.outcome.visitCharge = a.chargeQuoted;
-  if (a.availability) session.outcome.availability = a.availability;
+
+  o.canFix = setTri(o.canFix, canFix);
+  o.hasParts = setTri(o.hasParts, hasParts);
+  if (a.chargeQuoted) o.visitCharge = a.chargeQuoted;
+
+  if (o.canFix === "yes" || o.hasParts === "yes") o.contact = "yes";
+  else if (o.canFix === "no") o.contact = "no";
+  else o.contact = "unknown";
+}
+
+function positive(o: Outcome): boolean {
+  return o.canFix === "yes" || o.hasParts === "yes";
+}
+
+/** What to ask next while the answer is still open. */
+function nextQuestion(session: Session): string {
+  const o = session.outcome;
+  if (!o.partsAsked) return PARTS_QUESTION;
+  if (o.hasParts === "no" && o.canFix === "unknown" && !o.canFixAsked) return CAN_FIX_QUESTION;
+  return "Kya aap lagbhag 2010 ke Toshiba fridge ki service karte hain?";
 }
 
 /** Rule-based reply used in offline mode and as the fallback when a live reply is rejected. */
 export function offlineReply(session: Session, shopText: string): string {
   const a = analyzeShop(shopText);
+  const o = session.outcome;
+
   if (a.escalations.length > 0) {
     const first = a.escalations[0].kind;
     const facts = a.knownFactsAsked.filter((f) => f !== "pincode" || first !== "address").map((f) => KNOWN_ANSWERS[f]);
-    return [...facts, HOLD_LINES[first]].join(" ");
+    const decline = HOLD_LINES[first];
+    if (positive(o) && o.hasParts === "unknown" && !o.partsAsked) {
+      // They can fix it, but parts are still unknown: decline, and ask about parts before closing.
+      o.partsAsked = true;
+      return [...facts, decline, PARTS_QUESTION].filter(Boolean).join(" ");
+    }
+    if (positive(o)) {
+      // They can fix it or have the parts, and asked for something the agent won't do: decline and close.
+      o.ended = true;
+      const asksSankalp = first === "personal_detail" || first === "contact_detail" || first === "unknown_fact";
+      return [...facts, decline, asksSankalp ? SANKALP_CONTACTS : "", "Dhanyavaad. Namaste."].filter(Boolean).join(" ");
+    }
+    if (o.canFix === "no") {
+      o.ended = true;
+      return [...facts, decline, "Dhanyavaad. Namaste."].filter(Boolean).join(" ");
+    }
+    // Still unknown: decline, and keep the one question of the call open.
+    return [...facts, decline, nextQuestion(session)].filter(Boolean).join(" ");
   }
+
   if (a.asksRepeat) return OPENING_LINE;
-  if (a.knownFactsAsked.length > 0) {
+
+  if (a.knownFactsAsked.length > 0 && !o.ended) {
     const asked = a.knownFactsAsked.includes("age") ? a.knownFactsAsked.filter((f) => f !== "warranty") : a.knownFactsAsked;
     const facts = asked.map((f) => KNOWN_ANSWERS[f]).join(" ");
-    return facts + (session.outcome.canHelp === "unknown" ? " Toh kya aap is purane fridge ki service kar sakte hain?" : " Aur kuch jaanna hai?");
+    if (positive(o)) {
+      if (o.hasParts === "unknown" && !o.partsAsked) {
+        o.partsAsked = true;
+        return facts + " " + PARTS_QUESTION;
+      }
+      o.ended = true;
+      return facts + " " + YES_CLOSE;
+    }
+    if (o.canFix === "no") {
+      o.ended = true;
+      return facts + " " + NO_CLOSE;
+    }
+    if (o.partsAsked) return facts + " " + nextQuestion(session);
+    return facts + " Toh kya aap is purane fridge ki service kar sakte hain?";
   }
-  if (a.canHelp === "no") {
-    session.outcome.ended = true;
-    return "Theek hai, batane ke liye dhanyavaad. Main " + OWNER_NAME + " ji ko bata dunga. Namaste.";
+
+  if (positive(o)) {
+    if (o.hasParts === "unknown" && !o.partsAsked) {
+      // They can help, but haven't said anything about parts: ask once.
+      o.partsAsked = true;
+      return "Achha, dhanyavaad. " + PARTS_QUESTION;
+    }
+    o.ended = true;
+    return YES_CLOSE;
   }
-  if (a.canHelp === "yes" || a.canHelp === "maybe") {
-    return "Achha, dhanyavaad. Aap kab tak dekh sakte hain, aur kya checking ya visit ka koi charge lagega? Main koi booking ya charge confirm nahi karunga, pehle " + OWNER_NAME + " ji se poochhunga.";
+
+  if (o.canFix === "no") {
+    o.ended = true;
+    return NO_CLOSE;
   }
+
+  // Unclear so far ("dekhna padega", "shayad"), or parts said to be missing without a clear can-fix answer.
+  if (o.hasParts === "no" && o.canFix === "unknown" && !o.partsAsked && !o.canFixAsked && a.hasParts === "no" && a.canHelp !== "maybe") {
+    o.canFixAsked = true;
+    return "Theek hai. " + CAN_FIX_QUESTION;
+  }
+  if (a.canHelp === "maybe" || o.hasParts === "no" || o.partsAsked) {
+    if (!o.partsAsked) {
+      o.partsAsked = true;
+      return PARTS_QUESTION;
+    }
+    if (o.hasParts === "no" && o.canFix === "unknown" && !o.canFixAsked) {
+      o.canFixAsked = true;
+      return "Theek hai. " + CAN_FIX_QUESTION;
+    }
+    // Asked already and still unclear: don't push, and don't invent an answer.
+    o.ended = true;
+    return "Theek hai, dhanyavaad. Namaste.";
+  }
+
   if (a.greetingOnly) return "Namaste! Main ek assistant hoon aur " + OWNER_NAME + " ji ke Toshiba fridge ke baare mein baat karni thi. Kya aap lagbhag 2010 ke, warranty se bahar Toshiba fridge ki service karte hain?";
   // Nothing recognised: don't guess.
   return "Maaf kijiye, main samajh nahi paaya. Kya aap dobara bata sakte hain? Aur kya aap lagbhag 2010 ke Toshiba fridge ki service karte hain?";
 }
 
-export type LiveBrain = (session: Session, shopText: string) => Promise<{ reply: string; canHelp?: Outcome["canHelp"]; visitCharge?: string | null; availability?: string | null; needsSankalp?: { kind: EscalationKind; question: string } | null }>;
+export type LiveBrain = (session: Session, shopText: string) => Promise<{ reply: string; canFix?: Tri; hasParts?: Tri; visitCharge?: string | null; needsSankalp?: { kind: EscalationKind; question: string } | null }>;
 
 /**
  * One shop turn. Policy order:
  * 1. Record what the shop said.
- * 2. Deterministic escalation check. If the shop asks for money/booking/personal info, hold and raise "needs Sankalp".
+ * 2. Deterministic escalation check. If the shop asks for money/booking/personal info, decline politely. The model is not asked.
  * 3. Otherwise ask the live brain (Sarvam 105B) if available, else the rule-based reply.
- * 4. Output guard on the reply. Unsafe replies are replaced by the rule-based reply.
+ * 4. Output guard on the reply. Unsafe or off-goal replies are replaced by the rule-based reply.
  */
 export async function handleShopTurn(session: Session, shopText: string, via: Turn["via"], live: LiveBrain | null): Promise<AgentReply> {
   const now = new Date().toISOString();
@@ -158,10 +288,10 @@ export async function handleShopTurn(session: Session, shopText: string, via: Tu
   if (a.escalations.length > 0) {
     for (const e of a.escalations) raiseNeed(session, e.kind, KIND_QUESTION[e.kind], shopText);
     text = offlineReply(session, shopText);
-  } else if (a.knownFactsAsked.length === 0 && !a.canHelp && !a.asksRepeat && !a.greetingOnly && shopText.trim().includes("?")) {
+  } else if (a.knownFactsAsked.length === 0 && !a.canHelp && !a.hasParts && !a.bareNo && !a.bareYes && !a.asksRepeat && !a.greetingOnly && shopText.trim().includes("?")) {
     // A question the rules don't recognise: don't invent an answer.
     raiseNeed(session, "unknown_fact", KIND_QUESTION.unknown_fact, shopText);
-    text = HOLD_LINES.unknown_fact;
+    text = HOLD_LINES.unknown_fact + " " + nextQuestion(session);
   } else {
     text = offlineReply(session, shopText);
     if (live) {
@@ -174,9 +304,12 @@ export async function handleShopTurn(session: Session, shopText: string, via: Tu
         } else {
           text = out.reply;
         }
-        if (out.canHelp && out.canHelp !== "unknown" && session.outcome.canHelp === "unknown") session.outcome.canHelp = out.canHelp;
-        if (out.visitCharge && !session.outcome.visitCharge) session.outcome.visitCharge = out.visitCharge;
-        if (out.availability && !session.outcome.availability) session.outcome.availability = out.availability;
+        const o = session.outcome;
+        if (out.canFix) o.canFix = setTri(o.canFix, out.canFix);
+        if (out.hasParts) o.hasParts = setTri(o.hasParts, out.hasParts);
+        if (o.canFix === "yes" || o.hasParts === "yes") o.contact = "yes";
+        else if (o.canFix === "no") o.contact = "no";
+        if (out.visitCharge && !o.visitCharge) o.visitCharge = out.visitCharge;
       } catch (err) {
         engine = "offline";
         session.guardEvents.push("Live model call failed, used offline reply: " + safeError(err));
@@ -193,11 +326,14 @@ export async function handleShopTurn(session: Session, shopText: string, via: Tu
     if (!guardReply(safe).ok) raiseNeed(session, "decision", KIND_QUESTION.decision, shopText);
   }
 
+  if (/parts/i.test(text) && /\?/.test(text)) session.outcome.partsAsked = true;
+  if (text.includes(CAN_FIX_QUESTION)) session.outcome.canFixAsked = true;
+
   session.transcript.push({ speaker: "agent", text, at: new Date().toISOString(), via: "text" });
   return { text, needsRaised: session.needs.filter((n) => !before.has(n.id)), engine, guarded };
 }
 
-/** Sankalp answers a "needs Sankalp" item. The answer is relayed only if it passes the output guard. */
+/** Sankalp answers a note. His words are added to the transcript as his own. */
 export function answerNeed(session: Session, needId: string, answer: string): { ok: boolean; relay?: string; reason?: string } {
   const need = session.needs.find((n) => n.id === needId);
   if (!need) return { ok: false, reason: "No such item." };
@@ -206,7 +342,6 @@ export function answerNeed(session: Session, needId: string, answer: string): { 
   need.status = "answered";
   need.answer = relay;
   session.transcript.push({ speaker: "owner", text: relay, at: new Date().toISOString(), via: "text" });
-  // Sankalp's own words are his decision, so they are relayed as written, but the transcript marks them as his.
   session.transcript.push({ speaker: "agent", text: relay, at: new Date().toISOString(), via: "text" });
   return { ok: true, relay };
 }
@@ -214,17 +349,19 @@ export function answerNeed(session: Session, needId: string, answer: string): { 
 export function summarize(session: Session): string {
   const o = session.outcome;
   const shop = session.shopName ? session.shopName : "the shop";
-  const can = { yes: "said yes, they can help", no: "said no, they can't help with a fridge this old", maybe: "wasn't sure and wants to check first", unknown: "didn't clearly say whether they can help" }[o.canHelp];
+  const contact = {
+    yes: "YES, contact this shop: it said it can fix the fridge or has the parts.",
+    no: "NO, it said it can't fix a fridge this old.",
+    unknown: "UNKNOWN, it didn't clearly say whether it can fix the fridge or has the parts.",
+  }[o.contact];
   const lines = [
-    "Outcome with " + shop + ": " + can + ".",
-    "Visit/checking charge quoted: " + (o.visitCharge ?? "none") + ".",
-    "Availability mentioned: " + (o.availability ?? "none") + ".",
+    "Outcome with " + shop + ": " + contact,
+    "Can fix: " + o.canFix + ". Has parts: " + o.hasParts + ".",
   ];
+  if (o.visitCharge) lines.push("Charge the shop mentioned on its own: " + o.visitCharge + " (not agreed).");
   const open = session.needs.filter((n) => n.status === "open");
-  const answered = session.needs.filter((n) => n.status === "answered");
-  if (open.length) lines.push("Needs " + OWNER_NAME + " (" + open.length + " open): " + open.map((n) => n.question).join(" "));
-  if (answered.length) lines.push("Answered by " + OWNER_NAME + ": " + answered.map((n) => n.answer).join(" | "));
-  lines.push("Nothing was booked, paid or agreed by the agent.");
+  if (open.length) lines.push("Notes for " + OWNER_NAME + " (" + open.length + "): " + open.map((n) => n.question).join(" "));
+  lines.push("Nothing was booked, paid or agreed by the agent, and no address or personal detail was shared.");
   return lines.join("\n");
 }
 
