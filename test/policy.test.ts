@@ -2,16 +2,27 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { analyzeShop, guardReply } from "../src/policy.ts";
 import { answerNeed, handleShopTurn, newSession, summarize, transcriptText, NO_CLOSE, YES_CLOSE } from "../src/agent.ts";
-import { OPENING_LINE } from "../src/facts.ts";
+import { OLD_FRIDGE_LINE, OPENING_LINE } from "../src/facts.ts";
 
-test("opening introduces the call, the three issues and asks about an old fridge", () => {
-  assert.match(OPENING_LINE, /Sankalp ji ki taraf se/);
-  assert.match(OPENING_LINE, /light kharab/);
-  assert.match(OPENING_LINE, /awaaz/);
-  assert.match(OPENING_LINE, /nami/);
-  assert.match(OPENING_LINE, /2010/);
-  assert.match(OPENING_LINE, /110092/);
+test("opening only asks whether they repair Toshiba fridges", () => {
+  assert.equal(OPENING_LINE, "Hi, kya aap Toshiba fridge repair karte hain?");
+  assert.doesNotMatch(OPENING_LINE, /light kharab|awaaz|nami|2010|110092|Sankalp/);
   assert.equal(guardReply(OPENING_LINE).ok, true);
+});
+
+test("after the opening is acknowledged, describe the old glass fridge before any details", async () => {
+  const s = newSession("flow1", "offline");
+  const r = await handleShopTurn(s, "Haan ji, boliye.", "text", null);
+  assert.equal(r.text, OLD_FRIDGE_LINE);
+  assert.doesNotMatch(r.text, /light|2010|110092/);
+});
+
+test("details come only after the shop agrees to look or asks for them", async () => {
+  const s = newSession("flow2", "offline");
+  await handleShopTurn(s, "Hello.", "text", null);
+  const yes = await handleShopTurn(s, "Haan, dekh sakte hain.", "text", null);
+  assert.match(yes.text, /light kharab/);
+  assert.match(yes.text, /2010/);
 });
 
 test("detects charge and booking requests", () => {
@@ -114,8 +125,12 @@ test("guard rejects phone numbers and agreement", () => {
 
 test("yes, they can fix it: asks about parts, then thanks and says Sankalp will contact them", async () => {
   const s = newSession("t10", "offline");
-  const first = await handleShopTurn(s, "Haan, hum purane Toshiba fridge theek kar dete hain.", "text", null);
-  assert.match(first.text, /parts hain\?/);
+  const ack = await handleShopTurn(s, "Haan, hum purane Toshiba fridge theek kar dete hain.", "text", null);
+  assert.equal(ack.text, OLD_FRIDGE_LINE);
+  const first = await handleShopTurn(s, "Haan, dekh sakte hain.", "text", null);
+  assert.match(first.text, /light kharab/);
+  const parts = await handleShopTurn(s, "Haan, theek ho jayega.", "text", null);
+  assert.match(parts.text, /parts hain\?/);
   assert.doesNotMatch(first.text, /kab tak|charge|visit/i);
   assert.equal(s.outcome.partsAsked, true);
   const second = await handleShopTurn(s, "Haan, parts hain.", "text", null);
@@ -129,6 +144,9 @@ test("yes, they can fix it: asks about parts, then thanks and says Sankalp will 
 
 test("unclear answer: asks about parts instead of guessing", async () => {
   const s = newSession("t11", "offline");
+  const ack = await handleShopTurn(s, "Hello.", "text", null);
+  assert.equal(ack.text, OLD_FRIDGE_LINE);
+  await handleShopTurn(s, "Fridge ke baare mein aur bataiye.", "text", null);
   const r = await handleShopTurn(s, "Dekhna padega.", "text", null);
   assert.match(r.text, /parts hain\?/);
   assert.equal(s.outcome.canFix, "unknown");
@@ -142,6 +160,8 @@ test("unclear answer: asks about parts instead of guessing", async () => {
 
 test("no parts, and no clear can-fix answer: asks whether they can still fix it", async () => {
   const s = newSession("t12", "offline");
+  await handleShopTurn(s, "Hello.", "text", null);
+  await handleShopTurn(s, "Fridge ke baare mein aur bataiye.", "text", null);
   const r = await handleShopTurn(s, "Parts nahi hain.", "text", null);
   assert.match(r.text, /theek kar sakte hain/);
   assert.equal(s.outcome.hasParts, "no");
@@ -154,7 +174,9 @@ test("no parts, and no clear can-fix answer: asks whether they can still fix it"
 
 test("can fix but no parts is still a yes for contacting", async () => {
   const s = newSession("t13", "offline");
+  await handleShopTurn(s, "Hello.", "text", null);
   await handleShopTurn(s, "Haan kar sakte hain.", "text", null);
+  await handleShopTurn(s, "Haan, theek ho jayega.", "text", null);
   const r = await handleShopTurn(s, "Parts nahi hain.", "text", null);
   assert.equal(r.text, YES_CLOSE);
   assert.equal(s.outcome.hasParts, "no");
