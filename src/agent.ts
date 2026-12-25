@@ -1,4 +1,4 @@
-import { FRIDGE, ISSUES, OPENING_LINE, OWNER_NAME } from "./facts.ts";
+import { DETAILS_LINE, FRIDGE, ISSUES, OLD_FRIDGE_LINE, OPENING_LINE, OWNER_NAME } from "./facts.ts";
 import { analyzeShop, guardReply, type EscalationKind } from "./policy.ts";
 
 export type Speaker = "agent" | "shop" | "owner" | "system";
@@ -177,10 +177,65 @@ function nextQuestion(session: Session): string {
   return "Kya aap lagbhag 2010 ke Toshiba fridge ki service karte hain?";
 }
 
+
+function agentSaid(session: Session, snippet: string): boolean {
+  return session.transcript.some((t) => t.speaker === "agent" && t.text.includes(snippet));
+}
+
+function asksWho(shopText: string): boolean {
+  return /kaun bol|कौन बोल|who (is|are) (this|you|calling)/i.test(shopText);
+}
+
+/** Before the fridge has been described, keep the conversation on the current short stage. */
+function stagedReply(session: Session, shopText: string, a: ReturnType<typeof analyzeShop>): string | null {
+  const o = session.outcome;
+  const oldAsked = agentSaid(session, "purana Toshiba glass fridge");
+  const detailsGiven = agentSaid(session, "light kharab");
+  if (detailsGiven) return null;
+
+  const who = asksWho(shopText) ? "Main " + OWNER_NAME + " ji ki taraf se baat kar raha hoon. " : "";
+  const wantsDetails = a.knownFactsAsked.length > 0 || /aur (bata|detail|jaankari|jankari)|details?|जानकारी|डिटेल/i.test(shopText);
+
+  if (!oldAsked) {
+    if (a.canHelp === "no" && a.escalations.length === 0) {
+      o.ended = true;
+      return NO_CLOSE;
+    }
+    if (a.escalations.length > 0) {
+      const decline = HOLD_LINES[a.escalations[0].kind];
+      const extra = a.escalations[0].kind === "address" ? "" : " " + OLD_FRIDGE_LINE;
+      return who + decline + extra;
+    }
+    if (wantsDetails) return who + OLD_FRIDGE_LINE + " " + detailAnswer(a);
+    return who + OLD_FRIDGE_LINE;
+  }
+
+  // Old glass fridge question has been asked. Details wait for a yes or a request for details.
+  if (a.canHelp === "no" && a.escalations.length === 0) {
+    o.ended = true;
+    return NO_CLOSE;
+  }
+  if (a.escalations.length > 0) return HOLD_LINES[a.escalations[0].kind];
+  if (a.asksRepeat) return OLD_FRIDGE_LINE;
+  if (wantsDetails) return detailAnswer(a);
+  if (a.canHelp === "yes" || a.hasParts === "yes" || a.hasParts === "no") return DETAILS_LINE;
+  if (a.canHelp === "maybe") return OLD_FRIDGE_LINE;
+  return null;
+}
+
+function detailAnswer(a: ReturnType<typeof analyzeShop>): string {
+  if (a.knownFactsAsked.length === 0) return DETAILS_LINE;
+  const asked = a.knownFactsAsked.includes("age") ? a.knownFactsAsked.filter((f) => f !== "warranty") : a.knownFactsAsked;
+  return asked.map((f) => KNOWN_ANSWERS[f]).join(" ");
+}
+
 /** Rule-based reply used in offline mode and as the fallback when a live reply is rejected. */
 export function offlineReply(session: Session, shopText: string): string {
   const a = analyzeShop(shopText);
   const o = session.outcome;
+
+  const staged = stagedReply(session, shopText, a);
+  if (staged !== null) return staged;
 
   if (a.escalations.length > 0) {
     const first = a.escalations[0].kind;
@@ -205,7 +260,11 @@ export function offlineReply(session: Session, shopText: string): string {
     return [...facts, decline, nextQuestion(session)].filter(Boolean).join(" ");
   }
 
-  if (a.asksRepeat) return OPENING_LINE;
+  if (a.asksRepeat) {
+    if (!agentSaid(session, "purana Toshiba glass fridge")) return OPENING_LINE;
+    if (!agentSaid(session, "light kharab")) return OLD_FRIDGE_LINE;
+    return DETAILS_LINE;
+  }
 
   if (a.knownFactsAsked.length > 0 && !o.ended) {
     const asked = a.knownFactsAsked.includes("age") ? a.knownFactsAsked.filter((f) => f !== "warranty") : a.knownFactsAsked;
@@ -260,9 +319,9 @@ export function offlineReply(session: Session, shopText: string): string {
     return "Theek hai, dhanyavaad. Namaste.";
   }
 
-  if (a.greetingOnly) return "Namaste! Main ek assistant hoon aur " + OWNER_NAME + " ji ke Toshiba fridge ke baare mein baat karni thi. Kya aap lagbhag 2010 ke, warranty se bahar Toshiba fridge ki service karte hain?";
-  // Nothing recognised: don't guess.
-  return "Maaf kijiye, main samajh nahi paaya. Kya aap dobara bata sakte hain? Aur kya aap lagbhag 2010 ke Toshiba fridge ki service karte hain?";
+  if (a.greetingOnly) return OLD_FRIDGE_LINE;
+  // Nothing recognised: don't guess, and don't jump ahead to fridge details.
+  return "Maaf kijiye, main samajh nahi paaya. Kya aap dobara bata sakte hain?";
 }
 
 export type LiveBrain = (session: Session, shopText: string) => Promise<{ reply: string; canFix?: Tri; hasParts?: Tri; visitCharge?: string | null; needsSankalp?: { kind: EscalationKind; question: string } | null }>;
@@ -291,7 +350,8 @@ export async function handleShopTurn(session: Session, shopText: string, via: Tu
   } else if (a.knownFactsAsked.length === 0 && !a.canHelp && !a.hasParts && !a.bareNo && !a.bareYes && !a.asksRepeat && !a.greetingOnly && shopText.trim().includes("?")) {
     // A question the rules don't recognise: don't invent an answer.
     raiseNeed(session, "unknown_fact", KIND_QUESTION.unknown_fact, shopText);
-    text = HOLD_LINES.unknown_fact + " " + nextQuestion(session);
+    const stagedUnknown = stagedReply(session, shopText, a);
+    text = HOLD_LINES.unknown_fact + " " + (stagedUnknown ?? (agentSaid(session, "light kharab") ? nextQuestion(session) : OLD_FRIDGE_LINE));
   } else {
     text = offlineReply(session, shopText);
     if (live) {
@@ -315,6 +375,14 @@ export async function handleShopTurn(session: Session, shopText: string, via: Tu
         session.guardEvents.push("Live model call failed, used offline reply: " + safeError(err));
       }
     }
+  }
+
+  const shopNow = analyzeShop(shopText);
+  const detailsEarly = !agentSaid(session, "light kharab") && /light kharab|2010/i.test(text) && shopNow.knownFactsAsked.length === 0 && shopNow.escalations.length === 0 && !/aur (bata|detail|jaankari|jankari)|details?/i.test(shopText) && !(agentSaid(session, "purana Toshiba glass fridge") && (shopNow.canHelp === "yes" || shopNow.hasParts));
+  if (detailsEarly) {
+    guarded = true;
+    session.guardEvents.push("Reply gave fridge details before the shop said yes or asked for them: " + text);
+    text = offlineReply(session, shopText);
   }
 
   const g = guardReply(text);

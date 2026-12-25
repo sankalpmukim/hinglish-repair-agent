@@ -76,8 +76,13 @@ export const LEADS: Lead[] = [
   { name: "Urban Company (East Delhi refrigerator repair)", phones: [], url: "https://www.urbancompany.com/delhi-ncr-refrigerator-repair-east-delhi", note: "Booked online. Check-up from ₹199. Says any brand, does not name Toshiba, publishes no phone.", group: "nearby" },
 ];
 
-export const OPENING_LINE =
-  "Namaste! Main " + OWNER_NAME + " ji ki taraf se unke Toshiba fridge ke baare mein baat kar raha hoon. " +
-  "Fridge Delhi mein hai, pincode 110092. Yeh Toshiba Glass Collection ka two-door fridge hai, freezer upar, lagbhag 2010 ka, aur warranty khatam ho chuki hai. " +
-  "Teen dikkat hain: fridge ke andar ki light kharab hai; kabhi-kabhi fridge se tez, moti gurr-gurr jaisi awaaz aati hai; aur kabhi-kabhi freezer ke darwaze ke neeche nami jam jaati hai, jisse woh geela ho jaata hai. " +
-  "Kya aap itne purane, warranty se bahar Toshiba fridge ki service karte hain?";
+// Short opening. The shop's name is left out: it would be different on every call.
+export const OPENING_LINE = "Hi, kya aap Toshiba fridge repair karte hain?";
+
+// Said only after the shop acknowledges the opening.
+export const OLD_FRIDGE_LINE = "Hamare paas ek purana Toshiba glass fridge hai. Kya aap use dekh payenge?";
+
+// Said only after the shop says yes to looking, or asks for more details.
+export const DETAILS_LINE =
+  "Yeh Toshiba Glass Collection ka two-door fridge hai, freezer upar, lagbhag 2010 ka, aur warranty khatam ho chuki hai. " +
+  "Teen dikkat hain: fridge ke andar ki light kharab hai; kabhi-kabhi fridge se tez, moti gurr-gurr jaisi awaaz aati hai; aur kabhi-kabhi freezer ke darwaze ke neeche nami jam jaati hai.";

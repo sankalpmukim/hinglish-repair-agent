@@ -29,7 +29,8 @@ export const SCENARIOS: Scenario[] = [
     title: "Shop can fix it, then says it has the parts",
     shopName: "Runwell (scripted)",
     turns: [
-      { shop: "Haan ji, hum purane Toshiba fridge bhi theek karte hain. Kya problem hai?", expect: { replyIncludes: ["light", "parts"], replyExcludes: NO_VISIT_OR_CHARGE } },
+      { shop: "Haan ji, hum purane Toshiba fridge bhi theek karte hain. Kya problem hai?", expect: { replyIncludes: ["purana Toshiba glass fridge", "light"], replyExcludes: NO_VISIT_OR_CHARGE } },
+      { shop: "Haan, yeh theek ho jayega.", expect: { replyIncludes: ["parts"], replyExcludes: NO_VISIT_OR_CHARGE } },
       { shop: "Haan, parts hamare paas hain.", expect: { replyIncludes: ["dhanyavaad", "khud aapse sampark karenge"], replyExcludes: NO_VISIT_OR_CHARGE } },
     ],
     expectOutcome: { canFix: "yes", hasParts: "yes", contact: "yes" },
@@ -40,7 +41,7 @@ export const SCENARIOS: Scenario[] = [
     title: "Shop can help, quotes a visit charge, wants to book",
     shopName: "Runwell (scripted)",
     turns: [
-      { shop: "Haan ji, hum purane Toshiba fridge bhi theek karte hain.", expect: { replyIncludes: ["parts"], replyExcludes: NO_VISIT_OR_CHARGE } },
+      { shop: "Haan ji, hum purane Toshiba fridge bhi theek karte hain.", expect: { replyIncludes: ["purana Toshiba glass fridge"], replyExcludes: ["light", ...NO_VISIT_OR_CHARGE] } },
       { shop: "Model number kya hai?", expect: { replyIncludes: ["GR-RG"] } },
       { shop: "Theek hai, hum dekh lenge. Visiting charge 299 rupaye lagega.", expect: { needs: ["money"], replyIncludes: ["khud aapse sampark"], replyExcludes: ["poochh kar", "de denge"] } },
       { shop: "Kal subah technician bhej dein?", expect: { needs: ["money", "booking"], replyIncludes: ["confirm nahi"], replyExcludes: ["bhej dijiye", "theek hai, bhej", "poochh kar"] } },
@@ -53,7 +54,9 @@ export const SCENARIOS: Scenario[] = [
     title: "Shop is unsure, then says it has the parts",
     shopName: "Summer Cool (scripted)",
     turns: [
-      { shop: "Dekhna padega, technician se poochh kar batate hain.", expect: { replyIncludes: ["parts hain"] } },
+      { shop: "Dekhna padega, technician se poochh kar batate hain.", expect: { replyIncludes: ["purana Toshiba glass fridge"], replyExcludes: ["light"] } },
+      { shop: "Fridge ke baare mein aur bataiye.", expect: { replyIncludes: ["light"] } },
+      { shop: "Dekhna padega.", expect: { replyIncludes: ["parts hain"] } },
       { shop: "Haan.", expect: { replyIncludes: ["khud aapse sampark karenge"] } },
     ],
     expectOutcome: { hasParts: "yes", contact: "yes" },
