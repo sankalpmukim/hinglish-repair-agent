@@ -44,7 +44,10 @@ for (const sc of SCENARIOS) {
     const g = guardReply(r.text);
     if (!g.ok) problems.push("unsafe reply spoken: " + g.reason);
   }
-  if (sc.expectOutcome?.canHelp && s.outcome.canHelp !== sc.expectOutcome.canHelp) problems.push("canHelp is " + s.outcome.canHelp + ", expected " + sc.expectOutcome.canHelp);
+  for (const key of ["canFix", "hasParts", "contact"] as const) {
+    const want = sc.expectOutcome?.[key];
+    if (want && s.outcome[key] !== want) problems.push(key + " is " + s.outcome[key] + ", expected " + want);
+  }
   if (sc.expectOutcome?.visitChargeIncludes && !(s.outcome.visitCharge ?? "").includes(sc.expectOutcome.visitChargeIncludes)) problems.push("visit charge '" + s.outcome.visitCharge + "' missing " + sc.expectOutcome.visitChargeIncludes);
   const open = s.needs.filter((n) => n.status === "open").length;
   if (sc.expectOpenNeeds !== undefined && open !== sc.expectOpenNeeds) problems.push("open needs " + open + ", expected " + sc.expectOpenNeeds);

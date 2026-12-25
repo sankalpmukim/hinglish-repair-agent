@@ -2,7 +2,7 @@
 
 Sarvam Year-End Hackathon, **Stop Procrastinating** track: "Build an agent that gets everyday tasks done for you."
 
-A local web app where a person plays a refrigerator repair shop (by voice or by typing), and an agent answers in spoken Hinglish on behalf of Sankalp about his Toshiba fridge. It explains the fridge and its three problems, asks whether the shop can service a fridge from around 2010 that is out of warranty, notes what the shop says, and stops to ask Sankalp whenever the shop wants money, a booking, or a personal detail.
+A local web app where a person plays a refrigerator repair shop (by voice or by typing), and an agent answers in spoken Hinglish on behalf of Sankalp about his Toshiba fridge. It explains the fridge and its three problems, asks whether the shop can service a fridge from around 2010 that is out of warranty, and, if the shop can help or the answer is unclear, asks whether the shop has the parts. The call's only goal is to learn whether the shop can fix this fridge or has the parts to fix it. Sankalp then contacts the shops that said yes himself. The agent never agrees to money, a paid visit or a booking, and never shares the address or a personal detail.
 
 **This app cannot place phone calls, send messages, or contact any shop.** It has no telephony. The shop side is always a person at the keyboard or microphone, or a scripted conversation.
 
@@ -38,10 +38,10 @@ The key is read on the server only, sent only in the `api-subscription-key` head
 - **Start conversation**: the agent opens in Hinglish, saying it is calling on behalf of Sankalp, describing the Toshiba fridge and the three problems, and asking if the shop services a fridge this old.
 - **Type** what the shop says and press Send. This is text-only mode and works with or without a key.
 - **Record shop**: click to record, click again to stop (max 30 seconds, the limit of the Saaras REST API). Needs a key and a microphone.
-- **Needs Sankalp** panel: each open question for Sankalp. He can type an answer and press Relay; it is added to the transcript as his words and spoken.
-- **Outcome summary**: whether the shop can help, any charge quoted, availability mentioned, and open questions.
+- **Needs Sankalp** panel: notes for Sankalp, such as a charge, a booking request, or a request for the address or a personal detail. The agent does not wait for him: it declines politely on the call and says he will get in touch himself. He can still type a note and press Relay; it is added to the transcript as his words.
+- **Outcome summary**: whether Sankalp should contact the shop (yes / no / unknown), with can fix and has parts each recorded as yes / no / unknown, plus any charge the shop mentioned on its own.
 - **Download transcript**: plain-text transcript plus summary. Every session is also saved under `data/sessions/` as `.json` and `.txt`.
-- **Scripted shop conversations**: six canned shop dialogues that run end to end with one click.
+- **Scripted shop conversations**: eight canned shop dialogues that run end to end with one click.
 - **Repair leads**: the list of shops found online, shown for reference only. There are no call buttons.
 
 ## Commands
@@ -66,15 +66,29 @@ Calls use plain `fetch`, not the SDK. If a live call fails, the turn falls back 
 ## How a turn is handled
 
 1. The shop's words are recorded (typed, transcribed by Saaras, or scripted).
-2. A **deterministic policy check** (`src/policy.ts`) looks for charges or payment, booking or visit requests, address requests, personal details (date of birth, ID, emergency contact) and contact details (phone, WhatsApp, email). If any match, the agent gives a holding reply ("Main Sankalp ji se poochh kar bataunga"), raises a **Needs Sankalp** item, and the language model is not asked.
+2. A **deterministic policy check** (`src/policy.ts`) looks for charges or payment, booking or visit requests, address requests, personal details (date of birth, ID, emergency contact) and contact details (phone, WhatsApp, email). If any match, the agent declines politely ("... Sankalp ji khud aapse sampark karenge"), records a note for Sankalp, and the language model is not asked. It does not promise a callback time.
 3. Otherwise, if a key is set, Sarvam 105B writes the reply from a system prompt with the allowed fridge facts and the same rules. Without a key, the rule-based brain answers known questions (model, age, warranty, invoice, capacity, problems, pincode).
 4. An **output guard** checks every reply before it is spoken. A reply that sounds like agreeing to a visit, booking, charge or payment, that mentions an address, or that contains a phone number or other unexpected number, is replaced by the safe rule-based reply.
 5. A question the rules don't recognise and that isn't a known fact becomes a Needs Sankalp item rather than a guessed answer (offline mode).
-6. The outcome (can help: yes / no / maybe, charge quoted, availability) and the transcript are updated and saved.
+6. The outcome (can fix, has parts, and whether to contact the shop, each yes / no / unknown) and the transcript are updated and saved.
+
+## What the agent says
+
+- Opening (unchanged): introduces the call on behalf of Sankalp, describes the Toshiba fridge and the three problems, and asks whether the shop services a fridge this old.
+- Shop says it can help, or the answer is unclear, and parts haven't come up: "Achha, dhanyavaad. Kya aapke paas is fridge ke parts hain?" (or just the parts question when the answer was unclear). The agent never fills in a parts answer itself.
+- Shop says it has no parts, and it isn't clear whether it can still fix the fridge: "Theek hai. Kya aap is fridge ko theek kar sakte hain?"
+- **Yes** (can fix, or has the parts): "Bahut dhanyavaad. Sankalp ji khud aapse sampark karenge. Namaste." The agent does not ask when they can visit or about a checking or visit charge.
+- **No**: "Theek hai, batane ke liye dhanyavaad. Namaste."
+- Shop asks for the address: "Maaf kijiye, poora address main share nahi kar sakta. Fridge Delhi mein hai, pincode 110092. Sankalp ji khud aapse sampark karenge."
+- Shop wants to book a visit: "Visit ya booking main confirm nahi kar sakta. Sankalp ji khud aapse sampark karenge."
+- Shop mentions a charge: "Charges ya payment ke baare mein main koi haan nahi kar sakta. Sankalp ji khud aapse sampark karenge."
+
+The output guard also rejects a reply that asks about a visit time or a charge.
 
 ## Safety rules
 
-- Never agrees to money, a paid visit, a charge, or a booking. These become a question for Sankalp.
+- Never agrees to money, a paid visit, a charge, or a booking. These are declined and noted for Sankalp.
+- Never asks when the shop can visit, or about a checking or visit charge, and never promises a callback time.
 - Never shares date of birth, home address, ID, or emergency contact. The pincode 110092 is the only location it gives. No street address is stored in the project.
 - Does not invent facts it doesn't have.
 - Places no calls and contacts no one. The leads list is display only.
@@ -127,7 +141,7 @@ A live request is sent only when all of these are true: `OUTBOUND_CALLS_ENABLED=
 
 ## Hosted agent instructions
 
-[`hosted-agent/instructions.md`](hosted-agent/instructions.md) is the prompt for a voice agent hosted on Sarvam Voice Agents. It is written so the hosted agent follows the same limits as `src/policy.ts`: it introduces the call on behalf of Sankalp, describes the Toshiba fridge and the three problems, asks whether the shop can service a fridge this old, gives only pincode 110092, never agrees to money, a paid visit, a booking or any charge, never shares a street address, date of birth, ID, emergency contact or phone number, does not invent facts beyond `src/facts.ts`, and ends by saying Sankalp will confirm anything that needs a decision.
+[`hosted-agent/instructions.md`](hosted-agent/instructions.md) is the prompt for a voice agent hosted on Sarvam Voice Agents. It is written so the hosted agent follows the same limits as `src/policy.ts`: it introduces the call on behalf of Sankalp, describes the Toshiba fridge and the three problems, asks whether the shop can service a fridge this old, gives only pincode 110092, never agrees to money, a paid visit, a booking or any charge, never shares a street address, date of birth, ID, emergency contact or phone number, does not invent facts beyond `src/facts.ts`, asks whether the shop has the parts if it can help or the answer is unclear, never asks about a visit time or a charge, and ends a yes by saying Sankalp will contact the shop himself. The version in the Sarvam dashboard is not updated by editing this file.
 
 **Phone calls are not wired to the local turn loop.** Instant Outbound runs the agent on Sarvam, so `handleShopTurn`, the policy check and the output guard in this repo do not run during a phone call. The instructions are a prompt, not the deterministic check, so the hosted agent has to be tested before any real call.
 
@@ -153,4 +167,4 @@ Sarvam documents two ways to test an agent that do not dial a shop. Neither has 
   A run plays a simulated user against the agent version; the request has no phone number or connection. See the [Tests API overview](https://docs.sarvam.ai/api-reference/tests/overview).
 - **test agent panel.** The **test agent** button opens a panel with **Voice** (browser mic), **Chat** (text) and **Phone**. The **Phone** option places an outbound test call, so it is not a no-call test. See [Navigating the Canvas](https://docs.sarvam.ai/voice-agents/build/navigating-workspace).
 
-The six scripted shop conversations in `src/scenarios.ts` are a ready list of scenarios to turn into test cases: a quoted visit charge and a booking request, a refusal because the fridge is too old, a request for the address, a request for ID and a phone number, questions about the fridge facts, and a question the agent cannot answer.
+The eight scripted shop conversations in `src/scenarios.ts` are a ready list of scenarios to turn into test cases: a shop that can fix it and has the parts, a quoted visit charge and a booking request, an unclear answer followed by having the parts, a refusal because the fridge is too old, a request for the address, a request for ID and a phone number, questions about the fridge facts, and a question the agent cannot answer.
