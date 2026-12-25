@@ -13,7 +13,8 @@
     "test": "node --test test/*.test.ts",
     "simulate": "node scripts/simulate.ts",
     "simulate:live": "node scripts/simulate.ts --live",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "outbound:plan": "node scripts/outbound-plan.ts"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",

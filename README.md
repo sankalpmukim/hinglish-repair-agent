@@ -89,3 +89,38 @@ Toshiba Glass Collection, two-door, freezer on top, largest/wider RG model, eith
 Problems: the inside light is broken; sometimes a loud low-pitched whirring noise; sometimes moisture or dew at the bottom of the freezer door.
 
 Background: on 25 Dec 2026 the referred shop said it had nothing for a fridge this old, so the key question is whether a shop can service a fridge this old.
+
+## Outbound phone calls (planned, disabled)
+
+The app still cannot place a call from its UI. `src/outbound.ts` adds the smallest adapter for Sarvam Voice Agents **Instant Outbound**, and it is a dry run unless every safety gate is opened.
+
+Documented request ([Create outbound call](https://docs.sarvam.ai/api-reference/instant-outbound/create)):
+
+```
+POST https://apps.sarvam.ai/api/outbounds/v1/orgs/{org_id}/workspaces/{workspace_id}/outbounds
+X-API-Key: <workspace API key>
+Content-Type: application/json
+
+{
+  "app_config": {
+    "app_id": "<hosted agent id>",
+    "app_version": 1,
+    "connection_config": { "connection_id": "<connection id>", "agent_phone_number": "+91..." }
+  },
+  "user_config": { "user_phone_number": "+91..." }
+}
+```
+
+The response is `{ "attempt_id": "..." }`. `webhook_config` is optional: if you pass a URL, Sarvam posts the outcome (`connected`, `no_answer`, `busy`, `failed`, plus the transcript) after the attempt ends ([webhook payload](https://docs.sarvam.ai/api-reference/instant-outbound/webhook-payload)). A public webhook is not required to place the call. Without one, the outcome can be read later from the analytics API (`GET https://apps.sarvam.ai/api/analytics/v1/{org_id}/{workspace_id}/{app_id}/attempts`, then the transcript by `interaction_id`).
+
+**Architecture gap.** Instant Outbound tells a voice agent hosted on Sarvam (`app_id`) to dial. Sarvam runs speech recognition, the model and speech synthesis for that call. The phone audio never reaches this app's `handleShopTurn`, so the deterministic policy and output guard here do not run on a phone call. To keep the limits (never agree to a charge or booking, never share the address or personal details, pincode 110092 only), the same rules have to be written into the hosted agent's instructions, and checked with Sarvam's agent tests, before any real call. The adapter sends no `agent_variables`, so it attaches no fridge, address or personal data to the call.
+
+A rented Sarvam number needs no provider credentials ([Rent from Sarvam](https://docs.sarvam.ai/voice-agents/deploy/telephony/rent-from-sarvam)). The connection shows up as "Sarvam Vobiz". Its `connection_id` has to be copied from the dashboard; the docs do not show where.
+
+Preview the request without calling anyone:
+
+```bash
+npm run outbound:plan -- 7678147010
+```
+
+A live request is sent only when all of these are true: `OUTBOUND_CALLS_ENABLED=true`, the caller passes `confirm: true`, the destination is listed in `OUTBOUND_ALLOWED_NUMBERS`, and the key plus `SARVAM_ORG_ID`, `SARVAM_WORKSPACE_ID`, `SARVAM_AGENT_APP_ID`, `SARVAM_AGENT_APP_VERSION`, `SARVAM_CONNECTION_ID` and `SARVAM_AGENT_PHONE_NUMBER` are set. Nothing in the web app calls this path. See `.env.example`.
