@@ -1,0 +1,22 @@
+{
+  "name": "hinglish-repair-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hinglish voice agent that talks to fridge repair shops on behalf of the owner. Sarvam Year-End Hackathon, Stop Procrastinating track.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "dev": "node --watch src/server.ts",
+    "test": "node --test test/*.test.ts",
+    "simulate": "node scripts/simulate.ts",
+    "simulate:live": "node scripts/simulate.ts --live",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^7.1.2"
+  }
+}
