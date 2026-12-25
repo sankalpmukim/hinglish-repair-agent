@@ -124,3 +124,33 @@ npm run outbound:plan -- 7678147010
 ```
 
 A live request is sent only when all of these are true: `OUTBOUND_CALLS_ENABLED=true`, the caller passes `confirm: true`, the destination is listed in `OUTBOUND_ALLOWED_NUMBERS`, and the key plus `SARVAM_ORG_ID`, `SARVAM_WORKSPACE_ID`, `SARVAM_AGENT_APP_ID`, `SARVAM_AGENT_APP_VERSION`, `SARVAM_CONNECTION_ID` and `SARVAM_AGENT_PHONE_NUMBER` are set. Nothing in the web app calls this path. See `.env.example`.
+
+## Hosted agent instructions
+
+[`hosted-agent/instructions.md`](hosted-agent/instructions.md) is the prompt for a voice agent hosted on Sarvam Voice Agents. It is written so the hosted agent follows the same limits as `src/policy.ts`: it introduces the call on behalf of Sankalp, describes the Toshiba fridge and the three problems, asks whether the shop can service a fridge this old, gives only pincode 110092, never agrees to money, a paid visit, a booking or any charge, never shares a street address, date of birth, ID, emergency contact or phone number, does not invent facts beyond `src/facts.ts`, and ends by saying Sankalp will confirm anything that needs a decision.
+
+**Phone calls are not wired to the local turn loop.** Instant Outbound runs the agent on Sarvam, so `handleShopTurn`, the policy check and the output guard in this repo do not run during a phone call. The instructions are a prompt, not the deterministic check, so the hosted agent has to be tested before any real call.
+
+To use the file (nothing here has been pasted or created yet):
+
+1. In Sarvam Voice Agents, open **Agents** under **Build** and create an agent with **Create from Scratch**, or open an existing one.
+2. On the Canvas, open the **Instruction** tab. Paste the text under **Greeting** in `hosted-agent/instructions.md` into the **Greeting** field, and the text under **Instructions** into the **Instructions** field.
+3. Under **Settings**, set the language and speaker.
+4. Commit the agent. Tests run against a committed version.
+
+### Testing it without a phone call
+
+Sarvam documents two ways to test an agent that do not dial a shop. Neither has been run for this project.
+
+- **Tests tab (simulated conversations).** Open the agent under **Build** and select **Tests**. Click **Add test**, write a **user scenario** (a brief for the simulated shop, one intent per test), and add **expected behaviors** as yes-or-no checks. Rules that must hold in every conversation can go in the suite's global guardrails. Click **Run all**, or **Run** on one test, against the committed version open in the Canvas, and read each transcript with its `Pass` or `Fail` verdicts. Runs use credits. See [Tests](https://docs.sarvam.ai/voice-agents/build/tests) and [Run tests](https://docs.sarvam.ai/voice-agents/build/tests/run-tests).
+- **Tests API.** The same suites over REST, base URL `https://apps.sarvam.ai/api/evals/v1/{org_id}/{workspace_id}/test-suites`, authenticated with the workspace key in `X-API-Key`:
+  1. `POST /test-suites` with a `name`, optional `app_id`, `global_guardrails` and inline `test_cases` (`name`, `category`, `user_scenario`, `expected_behaviors`, `max_turns`).
+  2. `POST /test-suites/{test_suite_id}/test-cases` to add more cases.
+  3. `POST /test-suites/{test_suite_id}/runs` with `app_id`, the committed `app_version` and `frequency`. It returns `202` and a `run_id`. `POST /test-suites/{test_suite_id}/test-cases/{test_case_id}/runs` runs one case.
+  4. Poll `GET /test-suites/{test_suite_id}/runs/{run_id}` every 30 to 60 seconds until `status` is `completed` or `failed`.
+  5. `GET /test-suites/{test_suite_id}/runs/{run_id}/test-cases/{test_case_id}` returns each execution's transcript and verdicts.
+
+  A run plays a simulated user against the agent version; the request has no phone number or connection. See the [Tests API overview](https://docs.sarvam.ai/api-reference/tests/overview).
+- **test agent panel.** The **test agent** button opens a panel with **Voice** (browser mic), **Chat** (text) and **Phone**. The **Phone** option places an outbound test call, so it is not a no-call test. See [Navigating the Canvas](https://docs.sarvam.ai/voice-agents/build/navigating-workspace).
+
+The six scripted shop conversations in `src/scenarios.ts` are a ready list of scenarios to turn into test cases: a quoted visit charge and a booking request, a refusal because the fridge is too old, a request for the address, a request for ID and a phone number, questions about the fridge facts, and a question the agent cannot answer.
