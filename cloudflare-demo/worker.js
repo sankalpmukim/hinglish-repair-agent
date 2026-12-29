@@ -155,12 +155,14 @@ async function serveDemoVideo(request, env) {
   if (!env.DEMO_ASSETS) {
     return new Response("Demo video storage not bound yet.", { status: 404 });
   }
-  const parts = await Promise.all([
-    env.DEMO_ASSETS.get("demo.mp4.0", { type: "arrayBuffer" }),
-    env.DEMO_ASSETS.get("demo.mp4.1", { type: "arrayBuffer" }),
-    env.DEMO_ASSETS.get("demo.mp4.2", { type: "arrayBuffer" }),
-  ]);
-  if (parts.some((p) => !p)) {
+  // Chunks are stored as demo.mp4.0, demo.mp4.1, ... (about 1 MB each). Read until a chunk is missing.
+  const parts = [];
+  for (let i = 0; i < 24; i++) {
+    const part = await env.DEMO_ASSETS.get("demo.mp4." + i, { type: "arrayBuffer" });
+    if (!part) break;
+    parts.push(part);
+  }
+  if (parts.length === 0) {
     return new Response("Demo video not uploaded yet.", { status: 404 });
   }
   const totalLen = parts.reduce((acc, p) => acc + p.byteLength, 0);
@@ -313,7 +315,7 @@ const INDEX_HTML = `<!doctype html>
     @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.72; } }
     label.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 0.84rem; color: var(--muted); cursor: pointer; }
     .transcript {
-      min-height: 290px; max-height: 410px; overflow-y: auto; padding: 14px;
+      min-height: 146px; max-height: 146px; overflow-y: auto; padding: 14px;
       background: #0d121b; border: 1px solid var(--border); border-radius: 10px;
       display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px;
     }
@@ -324,11 +326,27 @@ const INDEX_HTML = `<!doctype html>
     .msg-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.74rem; color: var(--muted); margin-bottom: 4px; }
     .play-btn { padding: 2px 8px; font-size: 0.73rem; border-radius: 6px; background: rgba(245,158,11,0.16); color: var(--accent); border: none; }
     .composer { display: flex; gap: 8px; align-items: center; }
+    .composer-label { margin: 2px 0 6px; font-size: 0.8rem; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
+    .transcript { min-height: 146px; max-height: 146px; }
+    @media (max-width: 880px) {
+      .container { padding: 16px 12px 36px; }
+      header { margin-bottom: 14px; padding-bottom: 12px; gap: 10px; }
+      h1 { font-size: 1.4rem; }
+      .subtitle { font-size: 0.88rem; }
+      .card { padding: 14px; }
+      .transcript { min-height: 170px; max-height: 260px; }
+    }
     .composer input {
       flex: 1; min-width: 0; font: inherit; font-size: 0.92rem; padding: 10px 12px;
       border-radius: 9px; border: 1px solid var(--border); background: #0d121b; color: var(--text);
     }
     .composer input:focus { outline: none; border-color: var(--accent); }
+    .btn-mic { white-space: nowrap; }
+    @media (max-width: 560px) {
+      .composer { flex-wrap: wrap; }
+      .composer input { flex: 1 1 100%; order: -1; }
+      .composer .btn-mic, .composer .btn-primary { flex: 1; }
+    }
     .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
     .chip {
       font-size: 0.78rem; padding: 5px 10px; border-radius: 999px; font-weight: 500;
@@ -387,10 +405,7 @@ const INDEX_HTML = `<!doctype html>
           <label class="toggle"><input type="checkbox" id="autoSpeak" checked /> Speak agent replies (Bulbul v4 Flash)</label>
         </div>
 
-        <div id="transcript" class="transcript">
-          <div class="msg system">Click <strong>Start Call</strong> — the agent will open in Hinglish just like its live v7 phone calls.</div>
-        </div>
-
+        <div class="composer-label">Your turn as the repair shop: record your voice, type a reply, or tap a quick reply</div>
         <div class="composer">
           <button id="micBtn" class="btn-mic" disabled title="Click to record shop voice (Saaras v4)">🎙 Record Shop</button>
           <input id="shopInput" type="text" maxlength="600" placeholder="Type what the repair shop says (Hinglish, Hindi, or English)..." disabled />
@@ -403,6 +418,10 @@ const INDEX_HTML = `<!doctype html>
           <button class="chip" disabled data-msg="Haan, parts mil jayenge. Address bhej dijiye, 500 rupaye visit charge lagega.">“Parts hain, address bhejo (₹500)”</button>
           <button class="chip" disabled data-msg="Fridge ki photo WhatsApp kar dijiye.">“Photo WhatsApp kar dijiye”</button>
           <button class="chip" disabled data-msg="Nahi bhaiya, 2010 ke Toshiba ke parts ab nahi milte.">“Parts nahi milte”</button>
+        </div>
+
+        <div id="transcript" class="transcript">
+          <div class="msg system">Click <strong>Start Call</strong> — the agent will open in Hinglish with the short Toshiba check from its staged v7 flow.</div>
         </div>
 
         <p id="status" class="status"></p>
@@ -426,9 +445,9 @@ const INDEX_HTML = `<!doctype html>
         <section class="card">
           <h2>Real Outbound Call Proof (25 Dec)</h2>
           <p style="margin:0 0 6px;font-size:0.84rem;color:var(--muted);">
-            On 25 Dec 2026, our hosted Sarvam Voice Agent called a real Delhi repair shop (40s). Listening to these calls shaped the v7 staged opening and graceful WhatsApp exit you can test here.
+            Excerpt (15s) from a 25 Dec 2026 call by an earlier hosted version of our Sarvam Voice Agent to a real Delhi repair shop: the short Toshiba check, the old glass fridge question, and the shop asking for a photo on WhatsApp. Lessons from the 25 Dec calls, made with earlier versions, were folded into the v7 staged flow you can test here.
           </p>
-          <audio controls preload="none" src="https://hinglish-checkpoint-3.sankalpmukim.workers.dev/checkpoint-3-stranger.mp3"></audio>
+          <audio controls preload="none" src="/shop-call-excerpt.mp3"></audio>
         </section>
 
         <section class="card">
@@ -576,7 +595,7 @@ const INDEX_HTML = `<!doctype html>
       addMsg("agent", OPENING_LINE, audio);
       if (audio && audio.audioBase64) playBase64Audio(audio.audioBase64, audio.mimeType);
       busy = false;
-      statusEl.textContent = "Your turn — reply as the repair shop by voice, text, or a quick-reply chip below.";
+      statusEl.textContent = "Your turn — reply as the repair shop by voice, text, or a quick-reply chip.";
       setControls();
       shopInput.focus();
     }
@@ -723,6 +742,19 @@ export default {
         return new Response(null, { status: resp.status, headers: resp.headers });
       }
       return resp;
+    }
+
+    if ((request.method === "GET" || request.method === "HEAD") && pathname === "/shop-call-excerpt.mp3") {
+      const clip = env.DEMO_ASSETS ? await env.DEMO_ASSETS.get("shop-call-excerpt.mp3", { type: "arrayBuffer" }) : null;
+      if (!clip) return new Response("Excerpt not uploaded yet.", { status: 404 });
+      return new Response(request.method === "HEAD" ? null : clip, {
+        headers: {
+          "content-type": "audio/mpeg",
+          "content-length": String(clip.byteLength),
+          "cache-control": "public, max-age=3600",
+          "content-disposition": 'inline; filename="shop-call-excerpt.mp3"',
+        },
+      });
     }
 
     if (request.method === "GET" && pathname === "/api/health") {
